@@ -59,8 +59,9 @@ def sink(emit, here, label, ref):
     tall(emit, here, ref, 10, 11, 'back')
     ref('cbzw', 'back', 10)                            # cbz w10,back              (W = 0: leave it)
     emit(_ldrw(12, 29, 0x1c))                          # ldr w12,[x29,#0x1c]       X
-    emit(0x1b007c00 | (11 << 16) | (12 << 5) | 12)     # mul w12,w12,w11
-    emit(0x1ac00800 | (10 << 16) | (12 << 5) | 12)     # udiv w12,w12,w10          X*H/W
+    emit(0x1b007c00 | (11 << 16) | (12 << 5) | 12)     # mul w12,w12,w11           X*H
+    emit(0x0b000000 | (12 << 16) | (3 << 10) | (12 << 5) | 12)   # add w12,w12,w12,lsl #3   9*X*H (w10 holds 9*W after the check)
+    emit(0x1ac00800 | (10 << 16) | (12 << 5) | 12)     # udiv w12,w12,w10          9*X*H / 9*W = X*H/W
     emit(_strw(12, 29, 0x18))                          # str w12,[x29,#0x18]       Y
     label('back'); emit(B(here(), 0x33a7520))
 
