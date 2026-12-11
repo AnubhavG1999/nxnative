@@ -30,6 +30,14 @@ CUTS = {'84e182f72ee1da4f477804bd05b54c15': [
     (0x33a752c, '2905891a', 'b57e1053', 'FFR r.SetRes sink: cinc -> lsr w21,w21,#16 (Y = X*0.7)'),
     (0x33a7530, '1f010071', '1f2003d5', 'FFR r.SetRes sink: cmp w8,#0 -> nop'),
     (0x33a753c, 'f303891a', '1f2003d5', 'FFR r.SetRes sink: csel w19 -> nop'),
+    # FMinimalViewInfo::CalculateProjectionMatrixGivenViewRectangle (main+0x293213c; x0 view info, w1 axis
+    # constraint, x2 constrained rect, x3 projection data). bConstrainAspectRatio is view+0x68 bit 0
+    # (reflection params 0x6aaa378, outer size 0x8a0, setter 0x1f5c988); +0x64/+0x60 the axis-override
+    # bool/value. With the bit set the caller's letterboxed rect (CalculateViewExtents at the camera's 16:9)
+    # becomes the constrained view rect: the in-engine bars. As the PC mod does: skip the constrained path
+    # and use Maintain-X FOV, so the taller frame shows more above and below.
+    (0x293218c, 'e8020037', '1f2003d5', 'FFR projection: tbnz bConstrainAspectRatio -> nop (never constrain)'),
+    (0x29321b4, 'aa028b1a', '2a008052', 'FFR projection: csel axis constraint -> mov w10,#1 (Maintain X FOV)'),
 ]}
 
 BINDING = [
