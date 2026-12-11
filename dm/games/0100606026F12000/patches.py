@@ -124,12 +124,30 @@ def movie_remove(emit, here, label, ref):
     label('orig'); emit(0xf9001a7f)                    # str xzr,[x19,#0x30]       the original instruction
     emit(B(here(), 0x4384048))
 
+# 4. Safety net (round 7): world rendering also comes back on at every world start. RemoveMovieScreen skips its body (and the stub
+# above) when m_pMovieScreen is null or pending kill (main+0x438402c cbz / +0x4384034 tbnz #30), and the native end-of-movie path
+# main+0x42764d0.. reaches it only past five validity checks, so a movie dropped another way (level travel, a widget already
+# collected) would leave bDisableWorldRendering set on the persistent UGameViewportClient. UWorld::BeginPlay (main+0x331a660, called
+# from LoadMap main+0x33be104 and main+0x3321fb4) is hooked after its prologue at `mov x19,x0` (x0 = the world; x30 is saved, and
+# the next instruction is a call, so x0-x17 are free): when tall, GetGameViewport(world) +0x6c bit 1 is cleared. The game's own
+# loading screen (main+0x3cce150) also writes that bit; it hides with it clear.
+def world_begin(emit, here, label, ref):
+    emit(0xaa0003f3)                                   # mov x19,x0                the original instruction
+    tall(emit, here, ref, 9, 10, 'back')
+    emit(BL(here(), GET_VIEWPORT)); ref('cbzx', 'back', 0)
+    emit(0x3941b009)                                   # ldrb w9,[x0,#0x6c]
+    emit(0x121e7929)                                   # and w9,w9,#~2             bDisableWorldRendering off
+    emit(0x3901b009)                                   # strb w9,[x0,#0x6c]
+    label('back'); emit(0xaa1303e0)                    # mov x0,x19                the world again
+    emit(B(here(), 0x331a67c))
+
 def screen_shape(ctx):
     _stub(ctx, 0x33a751c, 'e80f40b9', sink, 'FFR r.SetRes sink: when taller than 16:9, Y = X*H/W of the window globals (gated)')
     _stub(ctx, 0x293218c, 'e8020037', proj_constrain, 'FFR projection: when taller than 16:9, ignore bConstrainAspectRatio (gated)')
     _stub(ctx, 0x29321b4, 'aa028b1a', proj_axis, 'FFR projection: when taller than 16:9, Maintain-X FOV (gated)')
     _stub(ctx, 0x4384004, '601a40f9', movie_create, 'FFR CreateMovieScreen: when taller than 16:9, 16:9 band anchors + world rendering off (gated)')
     _stub(ctx, 0x4384044, '7f1a00f9', movie_remove, 'FFR RemoveMovieScreen: when taller than 16:9, world rendering back on (gated)')
+    _stub(ctx, 0x331a678, 'f30300aa', world_begin, 'FFR UWorld::BeginPlay: when taller than 16:9, world rendering back on (safety net, gated)')
 
 STUBS = {'84e182f72ee1da4f477804bd05b54c15': screen_shape}
 # The launcher's Picture shape row (dm/games/settings.tsv, condition fixups:SCREEN_ASPECT) shows only for a build whose main.fixups.tsv
