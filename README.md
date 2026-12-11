@@ -177,6 +177,10 @@ Share your game's `pso_user.tsv` in the pinned [prewarm lists discussion](https:
 
 [How it works](docs/development.md) · [Game notes](dm/games/README.md#games) · [Bring-up and debugging](docs/agents/README.md) · [Front ends](docs/frontends.md) · [Contributing](CONTRIBUTING.md)
 
+### FINAL FANTASY RESONANCE on the iPhone Duo (branch `ffr-duo`, experiment)
+
+This branch makes FINAL FANTASY RESONANCE (v65536) render the Duo inner screen's 1.43:1 shape (1920x1344, docked) with no black bars. Verified on the Mac only, not yet on a phone. Setup, how it works, the verification table and the test tools: [docs/ffr-duo/](docs/ffr-duo/README.md).
+
 ## Acknowledgements
 
 This project is built on other people's work ([licenses](dm/third_party/README.md)):
