@@ -317,6 +317,7 @@ def header_one(g):
          f'#define DM_GAME_SNOWDROP_512K {sp_mb[1] << 20:#x}ull',
          f'#define DM_GAME_SNOWDROP_64K {sp_mb[2] << 20:#x}ull',
          f'#define DM_GAME_SCREEN_ASPECT {("off", "on").index(g.get("screen_aspect", "off"))}',   # stubs that follow a screen taller than 16:9 (DM_SCREEN_ASPECT): off / on
+         f'#define DM_GAME_SCREEN_ARGS {q(g.get("screen_aspect_args", ""))}',   # game arguments added only under DM_SCREEN_ASPECT, a printf format of the output height (main.c; FINAL FANTASY RESONANCE: Unreal's -ResX= / -ResY=)
          f'#define DM_GAME_DISPLAY_VERSIONS {vers}',
          f'#define DM_GAME_PRESENT_DISPLAY {int(pi == "display")}',
          f'#define DM_GAME_CORE_PREEMPT {int(cp == "on")}',

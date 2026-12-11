@@ -141,6 +141,16 @@ static void host_preload(int argc, char **argv) {
         for (char *t = strtok(s, " "); t && g_argc < 63; t = strtok(NULL, " ")) g_argv[g_argc++] = t;
         LOG("game arguments from the game profile: %s", DM_GAME_ARGS);
     }
+    if (DM_GAME_SCREEN_ASPECT && *DM_GAME_SCREEN_ARGS) {   // a screen taller than 16:9 (DM_SCREEN_ASPECT, parsed as loader.c does): the profile's screen_aspect_args with the output height
+        const char *as = getenv("DM_SCREEN_ASPECT"); char *end = NULL; float a = as && *as ? strtof(as, &end) : 0.0f;
+        if (end && end != as && !*end && a >= 1.3f && a < 1.77f) {   // unset, 0 or auto: nothing is added, so a 16:9 run passes the same arguments as before
+            uint32_t oh = (uint32_t)(1920.0f / a / 48.0f + 0.5f) * 48;
+            char buf[256]; snprintf(buf, sizeof buf, DM_GAME_SCREEN_ARGS, oh);
+            char *s = strdup(buf);
+            for (char *t = strtok(s, " "); t && g_argc < 63; t = strtok(NULL, " ")) g_argv[g_argc++] = t;
+            LOG("game arguments for the screen shape %.3f: %s", a, buf);
+        }
+    }
     if (!n) n = profile_modules(argv[1], names);
     n = dm_exl_mod_modules(names, n, 8);   // prepared code plugins of enabled mods (DM_ROMFS_OVERLAY, Mac only)
     load_modules(argv[1], names, n);
