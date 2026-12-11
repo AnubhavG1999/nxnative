@@ -131,6 +131,9 @@ def screen_shape(ctx):
     _stub(ctx, 0x4384044, '7f1a00f9', movie_remove, 'FFR RemoveMovieScreen: when taller than 16:9, world rendering back on (gated)')
 
 STUBS = {'84e182f72ee1da4f477804bd05b54c15': screen_shape}
+# The launcher's Picture shape row (dm/games/settings.tsv, condition fixups:SCREEN_ASPECT) shows only for a build whose main.fixups.tsv
+# lists the capability; FFR has no frame step to declare it through ctx.capabilities, so it is listed here (metadata only, no code)
+CAPABILITIES = {'84e182f72ee1da4f477804bd05b54c15': ('SCREEN_ASPECT',)}
 
 BINDING = [
     {'what': 'FFR 1920x1344 screen shape (experiment)', 'now': 'build', 'goal': 'game', 'purpose': 'screen shape',
