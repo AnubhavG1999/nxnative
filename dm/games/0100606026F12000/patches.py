@@ -16,6 +16,20 @@ CUTS = {'84e182f72ee1da4f477804bd05b54c15': [
     (0x14be74c, '0887c0f2', '08a8c0f2', 'FFR 1920x1080 object default (stack struct +0xec): height -> 1344'),
     (0x3262304, '0887c0f2', '08a8c0f2', 'FFR 1920x1080 object default (+0x340): height -> 1344'),
     (0x32b2974, '0987c0f2', '09a8c0f2', 'FFR 1920x1080 object default (+0x274): height -> 1344'),
+    # The r.SetRes sink (FSystemResolution, main+0x33a74b0): parses the cvar string (0x33a6940) into
+    # X (w20) / Y (w21) / window mode, stores GSystemResolution (0x8c29440 X, +4 Y, +8 mode) and hands
+    # (X, Y) to the window listeners (vtable +0x68 at 0x33a75e8 -> main+0x5250f0, which writes the window
+    # size globals 0x77c61a8/0x77c61b0). Probe (DM_PROBE=main:0x5250f0) showed 1920x1080 arriving here at
+    # frame 5 with none of the sites above running, so the height is set here: Y = X*0xb334>>16 (= X*0.7:
+    # 1920->1344, 1280->896). The window-mode clamp (0->0, 1->1, else 2) becomes a plain copy: the parser
+    # and the stored mode only produce 0..2. adrp/ldr of the old X stay in place.
+    (0x33a751c, 'e80f40b9', 'f30f40b9', 'FFR r.SetRes sink: ldr w8,[sp,#0xc] -> ldr w19,[sp,#0xc] (window mode, 0..2)'),
+    (0x33a7520, '29008052', 'b5534329', 'FFR r.SetRes sink: mov w9,#1 -> ldp w21,w20,[x29,#0x18] (Y, X)'),
+    (0x33a7524, '1f050071', '89669652', 'FFR r.SetRes sink: cmp w8,#1 -> mov w9,#0xb334'),
+    (0x33a7528, 'b5534329', '957e091b', 'FFR r.SetRes sink: ldp -> mul w21,w20,w9'),
+    (0x33a752c, '2905891a', 'b57e1053', 'FFR r.SetRes sink: cinc -> lsr w21,w21,#16 (Y = X*0.7)'),
+    (0x33a7530, '1f010071', '1f2003d5', 'FFR r.SetRes sink: cmp w8,#0 -> nop'),
+    (0x33a753c, 'f303891a', '1f2003d5', 'FFR r.SetRes sink: csel w19 -> nop'),
 ]}
 
 BINDING = [
