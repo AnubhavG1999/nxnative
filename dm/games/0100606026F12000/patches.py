@@ -1,86 +1,139 @@
 # FINAL FANTASY RESONANCE (0100606026F12000), v65536 (1.0.1).
 # EXPERIMENT (branch ffr-duo): the iPhone Duo inner screen shape, 1920x1344 (1.43:1).
-# UNCONDITIONAL for now: every 1920x1080 constant pair the game hands Unreal gets the taller height,
-# and the handheld 1280x720 gets 1280x896. Gating on DM_SCREEN_ASPECT comes once the picture works
-# (this build has no frame-step state page, so a stub cannot read the host's height yet).
-# Offsets and their owners: SCREEN_SHAPE_NOTES.md. Each is `movk xN,#imm16,lsl #32` (the height in
-# the upper 32 bits of a packed FIntPoint); only the imm16 field changes.
+# Gated on the host's DM_SCREEN_ASPECT (see below): a 16:9 run executes the game's own instructions at every site.
+# Offsets and their owners: SCREEN_SHAPE_NOTES.md, FFR_EXPERIMENT_REPORT.md / FFR_ROUND5_REPORT.md / FFR_ROUND6_REPORT.md.
 import struct
-from nso_asm import B, BL
+from nso_asm import B, BL, ADRP, LDRX
 
-CUTS = {'84e182f72ee1da4f477804bd05b54c15': [
-    # main+0x417735c(this, bool docked): GameUserSettings->SetScreenResolution(docked ? 1920x1080 : 1280x720)
-    (0x417738c, '085ac0f2', '0870c0f2', 'FFR resolution switch, handheld height: movk x8,#0x2d0,lsl#32 (720) -> #0x380 (896)'),
-    (0x4177390, '0987c0f2', '09a8c0f2', 'FFR resolution switch, docked height: movk x9,#0x438,lsl#32 (1080) -> #0x540 (1344)'),
-    # the default of the resolution table lookup (main+0x4279ef8 nearest-match loop falls back to it)
-    (0x42d30cc, '0087c0f2', '00a8c0f2', 'FFR resolution table default height: movk x0,#0x438,lsl#32 -> #0x540'),
-    # object defaults holding a 1920x1080 pair (owners not identified)
-    (0x14be74c, '0887c0f2', '08a8c0f2', 'FFR 1920x1080 object default (stack struct +0xec): height -> 1344'),
-    (0x3262304, '0887c0f2', '08a8c0f2', 'FFR 1920x1080 object default (+0x340): height -> 1344'),
-    (0x32b2974, '0987c0f2', '09a8c0f2', 'FFR 1920x1080 object default (+0x274): height -> 1344'),
-    # The r.SetRes sink (FSystemResolution, main+0x33a74b0): parses the cvar string (0x33a6940) into
-    # X (w20) / Y (w21) / window mode, stores GSystemResolution (0x8c29440 X, +4 Y, +8 mode) and hands
-    # (X, Y) to the window listeners (vtable +0x68 at 0x33a75e8 -> main+0x5250f0, which writes the window
-    # size globals 0x77c61a8/0x77c61b0). Probe (DM_PROBE=main:0x5250f0) showed 1920x1080 arriving here at
-    # frame 5 with none of the sites above running, so the height is set here: Y = X*0xb334>>16 (= X*0.7:
-    # 1920->1344, 1280->896). The window-mode clamp (0->0, 1->1, else 2) becomes a plain copy: the parser
-    # and the stored mode only produce 0..2. adrp/ldr of the old X stay in place.
-    (0x33a751c, 'e80f40b9', 'f30f40b9', 'FFR r.SetRes sink: ldr w8,[sp,#0xc] -> ldr w19,[sp,#0xc] (window mode, 0..2)'),
-    (0x33a7520, '29008052', 'b5534329', 'FFR r.SetRes sink: mov w9,#1 -> ldp w21,w20,[x29,#0x18] (Y, X)'),
-    (0x33a7524, '1f050071', '89669652', 'FFR r.SetRes sink: cmp w8,#1 -> mov w9,#0xb334'),
-    (0x33a7528, 'b5534329', '957e091b', 'FFR r.SetRes sink: ldp -> mul w21,w20,w9'),
-    (0x33a752c, '2905891a', 'b57e1053', 'FFR r.SetRes sink: cinc -> lsr w21,w21,#16 (Y = X*0.7)'),
-    (0x33a7530, '1f010071', '1f2003d5', 'FFR r.SetRes sink: cmp w8,#0 -> nop'),
-    (0x33a753c, 'f303891a', '1f2003d5', 'FFR r.SetRes sink: csel w19 -> nop'),
-    # FMinimalViewInfo::CalculateProjectionMatrixGivenViewRectangle (main+0x293213c; x0 view info, w1 axis
-    # constraint, x2 constrained rect, x3 projection data). bConstrainAspectRatio is view+0x68 bit 0
-    # (reflection params 0x6aaa378, outer size 0x8a0, setter 0x1f5c988); +0x64/+0x60 the axis-override
-    # bool/value. With the bit set the caller's letterboxed rect (CalculateViewExtents at the camera's 16:9)
-    # becomes the constrained view rect: the in-engine bars. As the PC mod does: skip the constrained path
-    # and use Maintain-X FOV, so the taller frame shows more above and below.
-    (0x293218c, 'e8020037', '1f2003d5', 'FFR projection: tbnz bConstrainAspectRatio -> nop (never constrain)'),
-    (0x29321b4, 'aa028b1a', '2a008052', 'FFR projection: csel axis constraint -> mov w10,#1 (Maintain X FOV)'),
-]}
+# Everything below is GATED: a stub runs the game's own instructions unless the window-size globals (width 0x77c61a8, height
+# 0x77c61b0, u32 in bss) hold a picture taller than 16:9 (16*H > 9*W). Only the host puts one there: under DM_SCREEN_ASPECT it
+# adds the profile's screen_aspect_args (-ResX=1920 -ResY=1344, game.tsv), which the startup code parses into those globals
+# (main+0x13568 / +0x13594). Without it they hold the defaults 1280x720 and then the r.SetRes size 1920x1080, so a 16:9 run takes
+# the original paths everywhere. (Round 3's six movk cuts at the SetScreenResolution / object-default sites are gone: probes showed
+# none of those functions runs; the picture comes from the r.SetRes sink below.)
+WIN_PAGE, WIN_W, WIN_H = 0x77c6000, 0x1a8, 0x1b0
+GENGINE = 0x8c29430                    # UEngine* GEngine (SetEnableWorldRendering's native main+0x2be5778 reads it)
+GET_WORLD = 0x33b7ff8                  # UEngine::GetWorldFromContextObject(this, object, 1)
+GET_VIEWPORT = 0x3318d90               # UWorld::GetGameViewport(this)
+SET_ANCHORS = 0x257152c                # UUserWidget::SetAnchorsInViewport(this, FAnchors in d0..d3)
 
+def _b(frm, to): return B(frm, to)
+def _bcond(frm, to, cond): return 0x54000000 | ((((to - frm) >> 2) & 0x7ffff) << 5) | cond
+def _cbz(rt, frm, to, x=False): return (0xb4000000 if x else 0x34000000) | ((((to - frm) >> 2) & 0x7ffff) << 5) | rt
+def _tbz0(rt, frm, to): return 0x36000000 | ((((to - frm) >> 2) & 0x3fff) << 5) | rt
+def _ldrw(rt, rn, off): return 0xb9400000 | ((off // 4) << 10) | (rn << 5) | rt
+def _strw(rt, rn, off): return 0xb9000000 | ((off // 4) << 10) | (rn << 5) | rt
+HS = 2
 
-# Movies (round 5). The CRI Mana movies play in a UMG widget the game makes full screen: CreateMovieScreen
-# (UFunction exec main+0x3fa6354 -> main+0x4383f38) creates it, keeps it at this+0x30 (m_pMovieScreen) and
-# calls UUserWidget::AddToViewport(widget, 0) (main+0x25671e0), whose default slot anchors are (0,0)-(1,1):
-# at 1920x1344 the 16:9 movie was stretched 1.244x tall (ffr-experiment/m143_2300.png). After that call the
-# stub sets the widget's viewport anchors to a centred full-width 16:9 band with
-# UUserWidget::SetAnchorsInViewport (native main+0x257152c; its exec main+0x25714a4 passes FAnchors as four
-# doubles in d0..d3). The band is (9/16)/0.7 of the height because the r.SetRes cut above makes every
-# frame 0.7:1 (an anchor fraction, so docked 1920x1344 and handheld 1280x896 alike). x0-x17/d0-d7 are
-# free there (the function returns next); x30 is restored by its epilogue.
+def _stub(ctx, site, orig_hex, body, why):
+    """Assemble body(emit-helpers) into the patch area; branch there from site. body returns nothing; it must end by branching back."""
+    ctx.site(site, orig_hex)
+    start = ctx.here()
+    words, labels, fixes = [], {}, []
+    pc = [start]
+    def emit(w): words.append(w); pc[0] += 4
+    def here(): return pc[0]
+    def label(n): labels[n] = pc[0]
+    def ref(kind, n, *a): fixes.append((len(words), pc[0], kind, n, a)); emit(0)
+    body(emit, here, label, ref)
+    for i, frm, kind, n, a in fixes:
+        to = labels[n]
+        words[i] = {'b': lambda: B(frm, to), 'bhs': lambda: _bcond(frm, to, HS), 'cbzw': lambda: _cbz(a[0], frm, to),
+                    'cbzx': lambda: _cbz(a[0], frm, to, True), 'tbz0': lambda: _tbz0(a[0], frm, to)}[kind]()
+    for w in words: ctx.emit(w)
+    assert ctx.here() == pc[0]
+    ctx.put(site, [B(site, start)], why)
+
+def tall(emit, here, ref, ra, rb, not_tall):
+    emit(ADRP(rb, here(), WIN_PAGE)); emit(_ldrw(ra, rb, WIN_W)); emit(_ldrw(rb, rb, WIN_H))
+    emit(0x0b000000 | (ra << 16) | (3 << 10) | (ra << 5) | ra)        # add wa, wa, wa, lsl #3     9*W
+    emit(0x6b000000 | (rb << 16) | (4 << 10) | (ra << 5) | 31)        # cmp wa, wb, lsl #4         9*W vs 16*H
+    ref('bhs', not_tall)                                              # b.hs: not taller than 16:9
+
+# 1. The r.SetRes sink (FSystemResolution, main+0x33a74b0): parses the cvar string (0x33a6940) into X [x29+0x1c] / Y [x29+0x18] /
+# window mode, stores GSystemResolution (0x8c29440) and hands (X, Y) to the window listeners (vtable +0x68 at 0x33a75e8 ->
+# main+0x5250f0, which writes the window-size globals). Probe (round 4): 1920x1080 arrives here at frame 5. When tall, the parsed Y
+# becomes X*H/W (1920 -> 1344), so the listeners write the same tall size back and the gate stays on; the rest runs as written.
+def sink(emit, here, label, ref):
+    emit(0xb9400fe8)                                   # ldr w8,[sp,#0xc]          the original instruction
+    tall(emit, here, ref, 10, 11, 'back')
+    ref('cbzw', 'back', 10)                            # cbz w10,back              (W = 0: leave it)
+    emit(_ldrw(12, 29, 0x1c))                          # ldr w12,[x29,#0x1c]       X
+    emit(0x1b007c00 | (11 << 16) | (12 << 5) | 12)     # mul w12,w12,w11
+    emit(0x1ac00800 | (10 << 16) | (12 << 5) | 12)     # udiv w12,w12,w10          X*H/W
+    emit(_strw(12, 29, 0x18))                          # str w12,[x29,#0x18]       Y
+    label('back'); emit(B(here(), 0x33a7520))
+
+# 2. FMinimalViewInfo::CalculateProjectionMatrixGivenViewRectangle (main+0x293213c; x0 view info (x20), w1 axis constraint (w21)).
+# bConstrainAspectRatio is view+0x68 bit 0 (reflection params 0x6aaa378, setter 0x1f5c988); +0x64/+0x60 the axis-override
+# bool/value. When tall, as the PC mod (FFRS_ARFix.cpp) does: skip the constrained (letterboxed) path and use Maintain-X FOV, so
+# the taller frame shows more above and below. x11/x12 are not read anywhere after these sites.
+def proj_constrain(emit, here, label, ref):
+    ref('tbz0', 'go', 8)                               # tbz w8,#0,go              not constrained: as written
+    tall(emit, here, ref, 11, 12, 'con')
+    label('go'); emit(B(here(), 0x2932190))
+    label('con'); emit(B(here(), 0x29321e8))           # the original tbnz target
+
+def proj_axis(emit, here, label, ref):
+    emit(0x1a8b02aa)                                   # csel w10,w21,w11,eq       the original instruction
+    tall(emit, here, ref, 11, 12, 'back')
+    emit(0x5280002a)                                   # mov w10,#1                EAspectRatioAxisConstraint Maintain X FOV
+    label('back'); emit(B(here(), 0x29321b8))
+
+# 3. Movies (round 5). The CRI Mana movies play in a UMG widget the game makes full screen: CreateMovieScreen (UFunction exec
+# main+0x3fa6354 -> main+0x4383f38) creates it, keeps it at this+0x30 (m_pMovieScreen) and calls UUserWidget::AddToViewport(widget, 0)
+# (main+0x25671e0), whose default anchors (0,0)-(1,1) stretched the 16:9 movie 1.244x at 1920x1344. When tall, after that call the
+# widget's viewport anchors become a centred full-width 16:9 band (SetAnchorsInViewport; the band is (9/16)/0.7 of the height, since
+# the sink makes every frame 0.7:1 at 1.43) and the 3D world stops rendering (UGameplayStatics::SetEnableWorldRendering(false), as its
+# inlined native main+0x2be5778 does: GEngine->GetWorldFromContextObject(widget)->GetGameViewport() +0x6c bit 1,
+# bDisableWorldRendering), so the strips above and below are black instead of the scene behind. RemoveMovieScreen (exec
+# main+0x3fa63d4 -> main+0x4384018) turns world rendering back on after it removes the widget. x0-x17/d0-d7 are free at both sites
+# (each function returns next; x19 = this survives the calls).
 MOVIE_BAND_TOP = (1.0 - (9.0 / 16.0) / 0.7) / 2.0
 
-def movie_band(ctx):
-    here, emit = ctx.here, ctx.emit
-    ctx.site(0x4384004, '601a40f9')               # ldr x0,[x19,#0x30] after bl AddToViewport
-    start = here()
-    def cbz_x0(frm, to): return 0xb4000000 | ((((to - frm) >> 2) & 0x7ffff) << 5)
-    def ldr_d_lit(rt, frm, to): return 0x5c000000 | ((((to - frm) >> 2) & 0x7ffff) << 5) | rt
-    code = 9
-    pad = 1 if (start + 4 * code) % 8 else 0
-    lit = start + 4 * (code + pad)
-    emit(0xf9401a60)                               # ldr x0,[x19,#0x30]    the movie screen widget
-    emit(cbz_x0(here(), start + 4 * 8))            # cbz x0,back
-    emit(0x2f00e400)                               # movi d0,#0            Minimum.X
-    emit(ldr_d_lit(1, here(), lit))                # ldr d1,top            Minimum.Y
-    emit(0x1e6e1002)                               # fmov d2,#1.0          Maximum.X
-    emit(ldr_d_lit(3, here(), lit + 8))            # ldr d3,bottom         Maximum.Y
-    emit(BL(here(), 0x257152c))                    # UUserWidget::SetAnchorsInViewport
-    emit(0xf9401a60)                               # ldr x0,[x19,#0x30]    the original instruction
-    emit(B(here(), 0x4384008))                     # back
-    if pad: emit(0xd503201f)
-    for v in (MOVIE_BAND_TOP, 1.0 - MOVIE_BAND_TOP):
-        lo, hi = struct.unpack('<II', struct.pack('<d', v)); emit(lo); emit(hi)
-    ctx.put(0x4384004, [B(0x4384004, start)], 'FFR CreateMovieScreen: movie widget anchored to a centred 16:9 band (SetAnchorsInViewport)')
+def world_rendering(emit, here, label, ref, disable, done):
+    emit(ADRP(8, here(), GENGINE & ~0xfff)); emit(LDRX(0, 8, (GENGINE & 0xfff) // 8))   # GEngine
+    emit(0xf9401a61)                                   # ldr x1,[x19,#0x30]        the movie widget
+    emit(0x52800022)                                   # mov w2,#1
+    emit(BL(here(), GET_WORLD)); ref('cbzx', done, 0)
+    emit(BL(here(), GET_VIEWPORT)); ref('cbzx', done, 0)
+    emit(0x3941b009)                                   # ldrb w9,[x0,#0x6c]
+    emit(0x321f0129 if disable else 0x121e7929)        # orr w9,w9,#2 / and w9,w9,#~2   bDisableWorldRendering
+    emit(0x3901b009)                                   # strb w9,[x0,#0x6c]
 
-STUBS = {'84e182f72ee1da4f477804bd05b54c15': movie_band}
+def movie_create(emit, here, label, ref):
+    tall(emit, here, ref, 9, 10, 'orig')
+    emit(0xf9401a60)                                   # ldr x0,[x19,#0x30]        the movie screen widget
+    ref('cbzx', 'orig', 0)
+    emit(0x2f00e400)                                   # movi d0,#0                Minimum.X
+    for v, r in ((MOVIE_BAND_TOP, 1), (1.0 - MOVIE_BAND_TOP, 3)):   # d1 Minimum.Y, d3 Maximum.Y via x9
+        lo, hi = struct.unpack('<II', struct.pack('<d', v))
+        emit(0xd2800009 | ((lo & 0xffff) << 5)); emit(0xf2a00009 | ((lo >> 16) << 5))
+        emit(0xf2c00009 | ((hi & 0xffff) << 5)); emit(0xf2e00009 | ((hi >> 16) << 5))
+        emit(0x9e670120 | r)                           # fmov dR,x9
+    emit(0x1e6e1002)                                   # fmov d2,#1.0              Maximum.X
+    emit(BL(here(), SET_ANCHORS))
+    world_rendering(emit, here, label, ref, True, 'orig')
+    label('orig'); emit(0xf9401a60)                    # ldr x0,[x19,#0x30]        the original instruction
+    emit(B(here(), 0x4384008))
+
+def movie_remove(emit, here, label, ref):
+    tall(emit, here, ref, 9, 10, 'orig')
+    world_rendering(emit, here, label, ref, False, 'orig')
+    label('orig'); emit(0xf9001a7f)                    # str xzr,[x19,#0x30]       the original instruction
+    emit(B(here(), 0x4384048))
+
+def screen_shape(ctx):
+    _stub(ctx, 0x33a751c, 'e80f40b9', sink, 'FFR r.SetRes sink: when taller than 16:9, Y = X*H/W of the window globals (gated)')
+    _stub(ctx, 0x293218c, 'e8020037', proj_constrain, 'FFR projection: when taller than 16:9, ignore bConstrainAspectRatio (gated)')
+    _stub(ctx, 0x29321b4, 'aa028b1a', proj_axis, 'FFR projection: when taller than 16:9, Maintain-X FOV (gated)')
+    _stub(ctx, 0x4384004, '601a40f9', movie_create, 'FFR CreateMovieScreen: when taller than 16:9, 16:9 band anchors + world rendering off (gated)')
+    _stub(ctx, 0x4384044, '7f1a00f9', movie_remove, 'FFR RemoveMovieScreen: when taller than 16:9, world rendering back on (gated)')
+
+STUBS = {'84e182f72ee1da4f477804bd05b54c15': screen_shape}
 
 BINDING = [
     {'what': 'FFR 1920x1344 screen shape (experiment)', 'now': 'build', 'goal': 'game', 'purpose': 'screen shape',
      'why': 'the game picks its render size from constants in its own code, not from the window size the host reports',
-     'checked': 'capstone disassembly of v65536 main at each site (ffr-experiment/ffr_dis.py); unconditional, experiment only'},
+     'checked': 'capstone disassembly of v65536 main at each site (ffr-experiment/ffr_dis.py); gated on the window-size globals the host sets under DM_SCREEN_ASPECT; experiment'},
 ]
