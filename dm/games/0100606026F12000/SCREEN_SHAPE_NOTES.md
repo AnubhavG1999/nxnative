@@ -12,3 +12,8 @@ Offsets are `main` image offsets of build 84e182f72ee1da4f477804bd05b54c15 (orig
 - Other 1920x1080 pair constants: `main+0x14be744`, `main+0x32622fc`, `main+0x32b2968` (object defaults), `main+0x42d30c8` (default of a resolution table lookup, tables `0x64bd858`/`0x64bd978`, used by `main+0x4279ef8` nearest-match loop).
 - **No frame-step state page** for this build (no FRAME_STEP entry), so a STUBS entry gets `ctx.state == 0` and cannot read DM_SCREEN_ASPECT's +0x48 today.
 - Not done: the `bConstrainAspectRatio` SetBit offset and its `ldrb/tbz` users.
+
+## Movie edge cases at 1.43 (Mac, 2026-12-11, runs in ffr-experiment)
+- Skipping a movie means holding Minus (the prompt's Minus icon has a hold ring; a tap does nothing). Holding it during the opening movie jumps to the Move/Sprint tutorial. The 3D field is back by the next shot, full height, 0 dark rows (mv9, with the safety net; mv9n without it gives identical frames). So the native RemoveMovieScreen path runs on a skip.
+- Plus during a movie opens the System Menu over the playing movie. Load → a save → "Load game?" (defaults to No) → Yes reaches the field at full height, with and without the safety net (mv10c / mv10n, correlation 0.990).
+- So a2ea8bf (world rendering back on at UWorld::BeginPlay) was not needed on either reachable path; it stays as insurance for paths not seen (a later movie dropped by level travel without RemoveMovieScreen).
